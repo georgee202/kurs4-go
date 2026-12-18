@@ -1,0 +1,20 @@
+trigger:
+  - main
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - task: GoTool@0
+    inputs:
+      version: '1.26.0'
+  - bash: |
+      set -euo pipefail
+      go mod download
+      go mod verify
+      go vet ./...
+      go test -race -cover ./...
+      go build ./...
+    displayName: Verify and test Go gateway
+  - bash: docker build -t kurs4-gateway:$(Build.BuildId) .
+    displayName: Build container image

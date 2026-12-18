@@ -1,0 +1,7 @@
+.git
+.github
+.env
+*.exe
+*.key
+*.pem
+reports

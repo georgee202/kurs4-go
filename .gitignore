@@ -1,0 +1,6 @@
+.env
+*.exe
+*.key
+*.pem
+coverage.out
+reports/

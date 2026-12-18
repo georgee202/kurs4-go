@@ -1,0 +1,45 @@
+name: OWASP Dependency-Check
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Scan Go dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/odc-data" "$RUNNER_TEMP/odc-reports"
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --env GOPATH=/tmp/go-path \
+            --env GOMODCACHE=/tmp/go-modcache \
+            --env GOCACHE=/tmp/go-cache \
+            --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$RUNNER_TEMP/odc-data:/usr/share/dependency-check/data" \
+            --volume "$RUNNER_TEMP/odc-reports:/report" \
+            owasp/dependency-check:13.1.0@sha256:7b11ea0e9f693df5f1659ed2cc55efcced4febcf577f019aa0d43ccd89204a85 \
+            --project kurs4-gateway \
+            --scan /src/go.mod \
+            --enableExperimental \
+            --go /usr/local/go/bin/go \
+            --disableOssIndex \
+            --nvdDatafeed 'https://dependency-check.github.io/DependencyCheck_Builder/nvd_cache/nvdcve-{0}.json.gz' \
+            --format HTML --format JSON --format SARIF --format GITLAB \
+            --out /report
+      - name: Save SCA reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dependency-check-reports
+          path: '${{ runner.temp }}/odc-reports'
+          retention-days: 30

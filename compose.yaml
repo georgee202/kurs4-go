@@ -1,0 +1,47 @@
+services:
+  gateway:
+    build: .
+    image: kurs4-gateway:local
+    environment:
+      ADDR: 0.0.0.0:8085
+      METRICS_ADDR: 0.0.0.0:9090
+      GATEWAY_JWT_SECRET: ${GATEWAY_JWT_SECRET:?Set GATEWAY_JWT_SECRET before starting}
+      ORDERS_URLS: http://backend-a:8081,http://backend-b:8081
+      PRODUCTS_URLS: http://backend-a:8081,http://backend-b:8081
+      GRPC_URLS: http://grpc-backend:9091
+    ports:
+      - "127.0.0.1:8085:8085"
+      - "127.0.0.1:9090:9090"
+    depends_on:
+      - backend-a
+      - backend-b
+      - grpc-backend
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  backend-a:
+    image: kurs4-gateway:local
+    command: [backend]
+    environment:
+      ADDR: 0.0.0.0:8081
+      INSTANCE: backend-a
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  backend-b:
+    image: kurs4-gateway:local
+    command: [backend]
+    environment:
+      ADDR: 0.0.0.0:8081
+      INSTANCE: backend-b
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+  grpc-backend:
+    image: kurs4-gateway:local
+    command: [grpc-backend]
+    environment:
+      ADDR: 0.0.0.0:9091
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
