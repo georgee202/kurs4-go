@@ -1,0 +1,95 @@
+name: DevSecOps CI
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify Go code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: go.sum
+      - name: Check dependencies, test and compile
+        shell: bash
+        run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/verification"
+          mkdir -p "$report_dir"
+          go version
+          go mod download
+          go mod verify
+          go vet ./...
+          go test -race -v -coverprofile="$report_dir/coverage.out" ./... | tee "$report_dir/tests.txt"
+          go tool cover -func="$report_dir/coverage.out" | tee "$report_dir/coverage.txt"
+          go build ./...
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: go-verification
+          path: '${{ runner.temp }}/verification'
+
+  security:
+    name: Scan infrastructure as code
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Trivy IaC quality gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          report_dir="$RUNNER_TEMP/iac"
+          cache_dir="$RUNNER_TEMP/trivy-cache"
+          mkdir -p "$report_dir" "$cache_dir"
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE/k8s:/scan:ro" \
+            --volume "$cache_dir:/root/.cache/trivy" \
+            --volume "$report_dir:/report" \
+            aquasec/trivy:0.77.0 config --format json --output /report/trivy-k8s.json /scan
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE/k8s:/scan:ro" \
+            --volume "$cache_dir:/root/.cache/trivy" \
+            aquasec/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 /scan
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: trivy-report
+          path: '${{ runner.temp }}/iac'
+
+  build:
+    name: Build release containers
+    needs: security
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build gateway and incident responder images
+        shell: bash
+        run: |
+          set -euo pipefail
+          output_dir="$RUNNER_TEMP/release-images"
+          mkdir -p "$output_dir"
+          gateway_image="kurs4-gateway:$GITHUB_RUN_ID"
+          responder_image="kurs4-responder:$GITHUB_RUN_ID"
+          docker build --pull --tag "$gateway_image" .
+          docker build --pull --tag "$responder_image" ./runtime/responder
+          docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' | grep -E '^kurs4-(gateway|responder):' | tee "$output_dir/images.txt"
+          docker save --output "$output_dir/kurs4-gateway.tar" "$gateway_image"
+          docker save --output "$output_dir/kurs4-responder.tar" "$responder_image"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-images
+          path: '${{ runner.temp }}/release-images'
