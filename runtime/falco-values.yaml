@@ -1,0 +1,22 @@
+driver:
+  kind: modern_ebpf
+falco:
+  json_output: true
+  rule_matching: all
+  stdout_output:
+    enabled: true
+customRules:
+  kurs4-incident.yaml: |-
+    - rule: Kurs4 Shell in Demo Container
+      desc: Detect a shell started in the designated incident exercise pod
+      condition: spawned_process and container and k8s.ns.name = kurs4-demo and k8s.pod.name = incident-demo and proc.name in (sh, ash, bash)
+      output: "KURS4 incident shell (namespace=%k8s.ns.name pod=%k8s.pod.name uid=%k8s.pod.id shell=%proc.name user=%user.name container=%container.id)"
+      priority: WARNING
+      tags: [kurs4, runtime, shell]
+falcosidekick:
+  enabled: true
+  replicaCount: 1
+  config:
+    webhook:
+      address: http://incident-responder.falco-kurs4.svc.cluster.local:8080/events
+      minimumpriority: warning

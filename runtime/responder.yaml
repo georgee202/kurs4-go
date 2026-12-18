@@ -1,0 +1,105 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: falco-kurs4
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: incident-responder
+  namespace: falco-kurs4
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: incident-responder
+  namespace: kurs4-demo
+rules:
+  - apiGroups: ['']
+    resources: [pods]
+    resourceNames: [incident-demo]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: incident-responder
+  namespace: kurs4-demo
+subjects:
+  - kind: ServiceAccount
+    name: incident-responder
+    namespace: falco-kurs4
+roleRef:
+  kind: Role
+  name: incident-responder
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: incident-responder
+  namespace: falco-kurs4
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: incident-responder
+  template:
+    metadata:
+      labels:
+        app: incident-responder
+    spec:
+      serviceAccountName: incident-responder
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: responder
+          image: kurs4-responder:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WEBHOOK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: responder-auth
+                  key: token
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 20m
+              memory: 16Mi
+            limits:
+              cpu: 200m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: incident-responder
+  namespace: falco-kurs4
+spec:
+  type: ClusterIP
+  selector:
+    app: incident-responder
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

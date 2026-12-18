@@ -1,20 +1,90 @@
 trigger:
-  - main
+  branches:
+    include:
+      - main
+
+pr: none
 
 pool:
   vmImage: ubuntu-latest
 
-steps:
-  - task: GoTool@0
-    inputs:
-      version: '1.26.0'
-  - bash: |
-      set -euo pipefail
-      go mod download
-      go mod verify
-      go vet ./...
-      go test -race -cover ./...
-      go build ./...
-    displayName: Verify and test Go gateway
-  - bash: docker build -t kurs4-gateway:$(Build.BuildId) .
-    displayName: Build container image
+stages:
+  - stage: Verify
+    displayName: Verify Go code
+    jobs:
+      - job: Tests
+        displayName: Unit and integration tests
+        steps:
+          - task: GoTool@0
+            inputs:
+              version: '1.27.5'
+          - bash: |
+              set -euo pipefail
+              report_dir="$BUILD_ARTIFACTSTAGINGDIRECTORY/verification"
+              mkdir -p "$report_dir"
+              go version
+              go mod download
+              go mod verify
+              go vet ./...
+              go test -race -v -coverprofile="$report_dir/coverage.out" ./... | tee "$report_dir/tests.txt"
+              go tool cover -func="$report_dir/coverage.out" | tee "$report_dir/coverage.txt"
+              go build ./...
+            displayName: Check dependencies, test and compile
+          - task: PublishPipelineArtifact@1
+            condition: succeededOrFailed()
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/verification'
+              artifact: go-verification
+            displayName: Publish test and coverage reports
+
+  - stage: Security
+    displayName: Scan infrastructure as code
+    dependsOn: Verify
+    jobs:
+      - job: Trivy
+        steps:
+          - bash: |
+              set -euo pipefail
+              report_dir="$BUILD_ARTIFACTSTAGINGDIRECTORY/iac"
+              cache_dir="$PIPELINE_WORKSPACE/trivy-cache"
+              mkdir -p "$report_dir" "$cache_dir"
+              docker run --rm \
+                --volume "$BUILD_SOURCESDIRECTORY/k8s:/scan:ro" \
+                --volume "$cache_dir:/root/.cache/trivy" \
+                --volume "$report_dir:/report" \
+                aquasec/trivy:0.77.0 config --format json --output /report/trivy-k8s.json /scan
+              docker run --rm \
+                --volume "$BUILD_SOURCESDIRECTORY/k8s:/scan:ro" \
+                --volume "$cache_dir:/root/.cache/trivy" \
+                aquasec/trivy:0.77.0 config --severity HIGH,CRITICAL --exit-code 1 /scan
+            displayName: Trivy IaC quality gate
+          - task: PublishPipelineArtifact@1
+            condition: succeededOrFailed()
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/iac'
+              artifact: trivy-report
+            displayName: Publish IaC scan report
+
+  - stage: Build
+    displayName: Build release containers
+    dependsOn: Security
+    jobs:
+      - job: Images
+        steps:
+          - bash: |
+              set -euo pipefail
+              output_dir="$BUILD_ARTIFACTSTAGINGDIRECTORY/images"
+              mkdir -p "$output_dir"
+              gateway_image="kurs4-gateway:$BUILD_BUILDID"
+              responder_image="kurs4-responder:$BUILD_BUILDID"
+              docker build --pull --tag "$gateway_image" .
+              docker build --pull --tag "$responder_image" ./runtime/responder
+              docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}} {{.Size}}' | grep -E '^kurs4-(gateway|responder):' | tee "$output_dir/images.txt"
+              docker save --output "$output_dir/kurs4-gateway.tar" "$gateway_image"
+              docker save --output "$output_dir/kurs4-responder.tar" "$responder_image"
+            displayName: Build gateway and incident responder images
+          - task: PublishPipelineArtifact@1
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/images'
+              artifact: release-images
+            displayName: Publish Docker image archives

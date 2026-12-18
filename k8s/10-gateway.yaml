@@ -1,0 +1,86 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: kurs4-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kurs4-gateway
+  template:
+    metadata:
+      labels:
+        app: kurs4-gateway
+        security.kurs4/status: active
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: kurs4-gateway:fixed
+          imagePullPolicy: IfNotPresent
+          args: [serve]
+          env:
+            - name: ADDR
+              value: '0.0.0.0:8085'
+            - name: METRICS_ADDR
+              value: '0.0.0.0:9090'
+            - name: GATEWAY_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: gateway-auth
+                  key: jwt-secret
+            - name: ORDERS_URLS
+              value: 'http://rest-backend-0.rest-backend:8081,http://rest-backend-1.rest-backend:8081'
+            - name: PRODUCTS_URLS
+              value: 'http://rest-backend-0.rest-backend:8081,http://rest-backend-1.rest-backend:8081'
+            - name: GRPC_URLS
+              value: 'http://grpc-backend:9091'
+          ports:
+            - name: http
+              containerPort: 8085
+            - name: metrics
+              containerPort: 9090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              cpu: 500m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: kurs4-demo
+spec:
+  type: ClusterIP
+  selector:
+    app: kurs4-gateway
+  ports:
+    - name: http
+      port: 8085
+      targetPort: http
+    - name: metrics
+      port: 9090
+      targetPort: metrics
