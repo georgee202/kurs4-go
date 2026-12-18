@@ -3,7 +3,7 @@ module kurs4/gateway
 go 1.26.0
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.3.0
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/prometheus/client_golang v1.23.2
 	google.golang.org/grpc v1.86.0
 )
